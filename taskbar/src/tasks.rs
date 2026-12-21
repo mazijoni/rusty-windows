@@ -48,6 +48,8 @@ impl PinnedApp {
 
 #[derive(Default)]
 pub struct TaskModel {
+    /// Only pinned apps on the dock (running apps that aren't pinned are left out).
+    pub pinned_only: bool,
     pub groups: Vec<Group>,
     pub foreground: HWND,
     pub flashing: HashSet<isize>,
@@ -80,8 +82,10 @@ impl TaskModel {
         self.zorder = windows.iter().enumerate().map(|(i, h)| (h.0 as isize, i)).collect();
 
         // Pinned first (config order), then previously-running groups in their old order.
+        let mut seen = HashSet::new();
         let mut groups: Vec<Group> = pinned
             .iter()
+            .filter(|p| seen.insert(p.key.clone())) // the same app pinned twice shows once
             .map(|p| Group {
                 key: p.key.clone(),
                 name: p.name.clone(),
@@ -132,7 +136,7 @@ impl TaskModel {
                 }),
             }
         }
-        groups.retain(|g| g.pinned || !g.windows.is_empty());
+        groups.retain(|g| g.pinned || (!g.windows.is_empty() && !self.pinned_only));
 
         let fg = unsafe { GetForegroundWindow() };
         self.flashing.retain(|w| live.contains(w) && *w != fg.0 as isize);

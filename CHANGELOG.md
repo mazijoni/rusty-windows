@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- **Drag apps to reorder them** on the dock. Dropping a running app among the pinned ones pins it there.
+- **Running apps** switch: show only pinned apps if you like.
 - **Live window previews:** hover an app on the dock to see each of its windows; rest on one to see only that window
   on the desktop; click to switch, ✕ to close.
 - **Now playing** in quick settings, with play/pause and skip (Spotify, browsers and anything else that reports to
@@ -16,6 +18,8 @@
 - An installer that downloads the latest release and checks its checksum, plus an entry in Settings > Apps for
   uninstalling.
 - Fixed: Rusty settings was cut off when the dock is at the top of the screen.
+- Fixed: apps pinned from some shortcuts were saved with a folder id (`{6D80…}\…`) instead of a real path, so they
+  didn't match their running windows; the same app pinned twice showed twice.
 
 ## 0.3.0
 

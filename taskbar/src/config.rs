@@ -62,6 +62,8 @@ pub struct Config {
     pub system_tray: bool,
     /// Hovering an app with several windows shows live previews of them.
     pub window_previews: bool,
+    /// Show running apps that aren't pinned.
+    pub running_apps: bool,
     /// Win+V opens Rusty's clipboard history.
     pub clipboard_history: bool,
     /// "explorer", "arke", or the path to another file manager.
@@ -90,6 +92,7 @@ impl Default for Config {
             show_clock: true,
             system_tray: true,
             window_previews: true,
+            running_apps: true,
             clipboard_history: true,
             file_manager: "explorer".into(),
             custom_start_menu: true,
@@ -126,6 +129,7 @@ const HEADER: &str = "\
 # alignment           = \"center\" | \"left\"  (bar only)
 # show_clock          = show the clock
 # system_tray         = collect background-app (notification area) icons behind the ^ button
+# running_apps        = show running apps that aren't pinned (false: only pinned apps)
 # window_previews     = hovering an app shows live previews of its windows; resting on one shows only it
 # clipboard_history   = Win+V opens Rusty's clipboard history (text, kept in memory until sign-out)
 # file_manager        = \"explorer\" | \"arke\" | path to another file manager's .exe: opens folders

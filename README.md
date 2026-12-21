@@ -9,6 +9,8 @@ It takes the place of the Windows taskbar and Start menu while it runs, and puts
   <a href="LICENSE"><img src="https://img.shields.io/github/license/mazijoni/rusty-windows?color=e8743b" alt="MIT license"></a>
 </p>
 
+<p align="center"><img src="docs/screenshots/dock.png" alt="The floating dock with Start, pinned apps, background apps, network, volume and the clock"></p>
+
 - **Small and quick.** One ~1 MB program, raw Win32 and Direct2D. Nothing polls in the background, so it sits at 0% CPU when idle.
 - **Reversible.** Quit it and the Windows taskbar comes back, even after a crash (`rusty-taskbar --restore` if it ever doesn't).
 - **Yours.** Nine themes, any accent color, corner styles, dock or full-width bar, top or bottom. Every setting applies live.
@@ -49,18 +51,23 @@ You need Windows 11 on an x64 PC.
 
 Floating and sized to its contents, like the macOS dock. It slides away when you're not using it; push the pointer to the
 screen edge to bring it back. Pinned apps (imported from your Windows taskbar) and running windows, one icon per app, with
-a dot for each running one.
+a dot for each running one. Drag an app to move it; drop a running app among your pinned ones to pin it there.
 
 ### Live window previews
 
 Hover an app to see a live thumbnail of each of its windows. Rest on one and only that window shows on the desktop; click
 it to switch to it, or close it with the ✕.
 
+<p align="center"><img src="docs/screenshots/previews.png" alt="Live previews of two console windows above the dock"></p>
+
 ### One box for everything
 
 <kbd>Win</kbd> or the Start button opens a search for apps (including Store apps), open windows, Windows settings, files,
 commands and maths, with web search as the fallback. It learns what you open most. Favorites and recent apps show when
 it's empty.
+
+<p align="center"><img src="docs/screenshots/launcher.png" alt="The launcher listing its search prefixes"></p>
+<p align="center"><img src="docs/screenshots/calculator.png" alt="The launcher working out 12*(3+4) + sqrt(2)"></p>
 
 | Type | To search |
 |---|---|
@@ -83,6 +90,10 @@ with play/pause and skip, network and battery.
 <p align="center"><img src="docs/screenshots/quick-settings.png" alt="Quick settings with Wi-Fi, Bluetooth, volume and media controls"></p>
 
 ### Make it yours
+
+Nine themes, each with its own colors, plus any accent color, three corner styles and three backgrounds:
+
+<p align="center"><img src="docs/screenshots/themes.png" alt="Rusty settings in the Midnight, Ember, Forest and Paper themes"></p>
 
 Click `^` on the dock, then the Rusty icon, for **Rusty settings**. Changes apply as you click them.
 
@@ -108,6 +119,7 @@ Click `^` on the dock, then the Rusty icon, for **Rusty settings**. Changes appl
 | <kbd>Win</kbd> <kbd>1</kbd>…<kbd>9</kbd> | apps on the dock |
 | <kbd>Win</kbd> <kbd>E</kbd> | your file manager (when it isn't File Explorer) |
 | Click an app | open, switch to or minimize it (cycles through its windows) |
+| Drag an app | move it on the dock |
 | Middle-click an app | new window |
 | Right-click an app | new window, pin/unpin, close |
 | Right-click the dock | Rusty settings, Task Manager, auto-hide, exit… |
@@ -121,7 +133,7 @@ Everything lives in `%APPDATA%\rusty-windows\taskbar.toml`, with a comment for e
 dock's right-click menu (**Edit settings**, then **Reload settings**).
 
 `theme`, `accent`, `corners`, `style` (`dock`/`bar`), `autohide`, `edge` (`bottom`/`top`), `height`, `backdrop`
-(`acrylic`/`blur`/`solid`), `show_clock`, `system_tray`, `window_previews`, `clipboard_history`,
+(`acrylic`/`blur`/`solid`), `show_clock`, `system_tray`, `running_apps`, `window_previews`, `clipboard_history`,
 `file_manager` (`explorer`/`arke`/a path), `custom_start_menu`,
 `hide_system_taskbar`, `search_url`, `pinned`, `start_pins` (launcher favorites).
 

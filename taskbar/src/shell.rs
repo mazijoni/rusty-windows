@@ -12,7 +12,11 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellExecuteW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{Interface, PCWSTR, w};
 
+/// Environment variables (`%LOCALAPPDATA%`) and known-folder ids (`{6D809377-...}\App\app.exe`,
+/// as shortcuts and the Start menu's app list hand them out) turned into real paths.
 pub fn expand_env(s: &str) -> String {
+    let s = expand_known_folder(s);
+    let s = s.as_str();
     if !s.contains('%') {
         return s.to_owned();
     }
@@ -20,6 +24,22 @@ pub fn expand_env(s: &str) -> String {
     let mut buf = vec![0u16; 1024];
     let n = unsafe { ExpandEnvironmentStringsW(PCWSTR(src.as_ptr()), Some(&mut buf)) } as usize;
     if n == 0 || n > buf.len() { s.to_owned() } else { from_wide(&buf) }
+}
+
+/// `{GUID}\rest` -> `<known folder>\rest` (unchanged if it isn't one).
+pub fn expand_known_folder(s: &str) -> String {
+    use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    let Some(rest) = s.strip_prefix('{') else { return s.to_owned() };
+    let Some((guid, tail)) = rest.split_once('}') else { return s.to_owned() };
+    let Ok(id) = windows::core::GUID::try_from(guid) else { return s.to_owned() };
+    match unsafe { SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) } {
+        Ok(p) => {
+            let base = unsafe { p.to_string() }.unwrap_or_default();
+            unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _)) };
+            if base.is_empty() { s.to_owned() } else { format!("{base}{tail}") }
+        }
+        Err(_) => s.to_owned(),
+    }
 }
 
 /// Resolve a .lnk file to its target path (empty for shell-namespace links).
@@ -31,7 +51,7 @@ pub fn resolve_link(path: &str) -> Option<String> {
         file.Load(PCWSTR(p.as_ptr()), STGM_READ).ok()?;
         let mut buf = [0u16; 1024];
         link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
-        let target = from_wide(&buf);
+        let target = expand_known_folder(&from_wide(&buf));
         (!target.is_empty()).then_some(target)
     }
 }

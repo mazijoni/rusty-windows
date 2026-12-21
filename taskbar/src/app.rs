@@ -321,6 +321,8 @@ struct App {
     fullscreen: bool,
     /// Hide the label after a click until the pointer moves to another item.
     label_suppressed: bool,
+    /// Dragging an app to a new place: (its group index now, x where the press started, moved far enough yet).
+    drag: Option<(usize, i32, bool)>,
 }
 
 impl App {
@@ -371,6 +373,7 @@ impl App {
             menu_open: false,
             fullscreen: false,
             label_suppressed: false,
+            drag: None,
         })
     }
 
@@ -782,6 +785,11 @@ impl App {
     // ---- state ----
 
     fn refresh(&mut self) {
+        if self.drag.is_some_and(|d| d.2) {
+            schedule_refresh(); // after the drop
+            return;
+        }
+        self.model.pinned_only = !self.cfg.running_apps;
         let changed = self.model.refresh(self.hwnd, &self.pinned);
         let fullscreen = is_fullscreen(self.model.foreground, &self.monitor);
         if fullscreen != self.fullscreen {
@@ -1300,7 +1308,7 @@ impl App {
                     Target::Window(h) => Some(Action::Activate(HWND(h as _))),
                     Target::File(path) => {
                         // Recent items are shortcuts: act on what they point at.
-                        let real = if path.to_lowercase().ends_with(".lnk") { files::resolve_link(&path).unwrap_or(path.clone()) } else { path.clone() };
+                        let real = if path.to_lowercase().ends_with(".lnk") { shell::resolve_link(&path).unwrap_or(path.clone()) } else { path.clone() };
                         let fm = &self.cfg.file_manager;
                         if admin {
                             files::show_file(fm, &real);
@@ -1770,7 +1778,81 @@ impl App {
         if self.cfg.autohide {
             self.kill_timer(TIMER_HIDE);
         }
+        if self.on_drag_move(x) {
+            return;
+        }
         self.set_hover(self.hit_test(x, y));
+    }
+
+    // ---- drag to reorder ----
+
+    /// Returns true while a drag is under way (the move is consumed).
+    fn on_drag_move(&mut self, x: i32) -> bool {
+        let Some((index, start_x, active)) = self.drag else { return false };
+        if !active {
+            if (x - start_x).abs() < self.px(6.0) {
+                return false;
+            }
+            self.close_preview();
+            self.kill_timer(TIMER_PREVIEW);
+            self.label_suppressed = true;
+            self.update_tooltip();
+        }
+        // The app slot whose center is nearest the pointer.
+        let s = 96.0 / self.dpi as f32;
+        let xd = x as f32 * s;
+        let target = self
+            .layout
+            .items
+            .iter()
+            .filter_map(|it| match it.hit {
+                Hit::Group(i) => Some((i, (it.rect.center().0 - xd).abs())),
+                _ => None,
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(index, |t| t.0);
+        if target != index && index < self.model.groups.len() && target < self.model.groups.len() {
+            let g = self.model.groups.remove(index);
+            self.model.groups.insert(target, g);
+        }
+        self.drag = Some((target, start_x, true));
+        self.pressed = Some(Hit::Group(target));
+        self.hover = Some(Hit::Group(target));
+        invalidate(self.hwnd);
+        true
+    }
+
+    /// Drop: remember the new order. An app dropped among the pinned ones gets pinned there.
+    fn finish_drag(&mut self) {
+        let Some((index, _, true)) = self.drag.take() else {
+            self.drag = None;
+            return;
+        };
+        let last_pinned = self.model.groups.iter().rposition(|g| g.pinned);
+        if let Some(g) = self.model.groups.get_mut(index)
+            && !g.pinned
+            && last_pinned.is_some_and(|lp| index < lp)
+            && g.launch.is_some()
+        {
+            g.pinned = true;
+        }
+        let raw_for = |key: &str, cfg: &Config| cfg.pinned.iter().find(|p| PinnedApp::new(p).key == key).cloned();
+        let pinned: Vec<String> = self
+            .model
+            .groups
+            .iter()
+            .filter(|g| g.pinned)
+            .filter_map(|g| raw_for(&g.key, &self.cfg).or_else(|| g.launch.clone()))
+            .collect();
+        if pinned != self.cfg.pinned {
+            self.cfg.pinned = pinned;
+            config::save(&self.cfg);
+            self.pinned = self.cfg.pinned.iter().map(|p| PinnedApp::new(p)).collect();
+        }
+        self.pressed = None;
+        self.refresh();
+        self.place();
+        invalidate(self.hwnd);
     }
 
     fn on_mouse_leave(&mut self) {
@@ -1883,7 +1965,7 @@ impl App {
         match cmd {
             CMD_NEW => group?.launch.map(|p| Action::Open(p, None)),
             CMD_PIN => {
-                self.cfg.pinned.push(group?.launch?);
+                self.cfg.pinned.push(shell::expand_known_folder(&group?.launch?));
                 config::save(&self.cfg);
                 self.reload_pins();
                 None
@@ -2174,6 +2256,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 SetCapture(hwnd);
                 with_app(|a| {
                     a.pressed = a.hit_test(x, y);
+                    a.drag = match a.pressed {
+                        Some(Hit::Group(i)) => Some((i, x, false)),
+                        _ => None,
+                    };
                     a.update_tooltip();
                     invalidate(hwnd);
                 });
@@ -2183,6 +2269,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let (x, y) = lparam_point(lp);
                 let _ = ReleaseCapture();
                 let action = with_app(|a| {
+                    if a.drag.is_some_and(|d| d.2) {
+                        a.finish_drag();
+                        return None;
+                    }
+                    a.drag = None;
                     let pressed = a.pressed.take();
                     a.label_suppressed = true;
                     let hit = a.hit_test(x, y);
@@ -2195,6 +2286,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 if let Some(Some(action)) = action {
                     execute(action);
                 }
+                return LRESULT(0);
+            }
+            WM_CAPTURECHANGED => {
+                // Lost the mouse mid-drag (Alt+Tab, a popup...): drop where it is.
+                with_app(|a| {
+                    if a.drag.is_some_and(|d| d.2) {
+                        a.finish_drag();
+                    }
+                });
                 return LRESULT(0);
             }
             WM_MBUTTONUP => {

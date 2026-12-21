@@ -22,6 +22,7 @@ pub enum Toggle {
     Launcher,
     Tray,
     Previews,
+    Running,
     Clipboard,
     Autostart,
 }
@@ -75,6 +76,7 @@ fn rows() -> Vec<Row> {
         Row::Switch("Auto-hide", "Slide away when not in use", Toggle::Autohide),
         Row::Switch("Clock", "", Toggle::Clock),
         Row::Switch("Background apps button", "The ^ with tray icons", Toggle::Tray),
+        Row::Switch("Running apps", "Show apps that aren't pinned", Toggle::Running),
         Row::Switch("Window previews", "Hover an app; rest on one to see only it", Toggle::Previews),
         Row::Section("System"),
         Row::Switch("Hide the Windows taskbar", "", Toggle::HideTaskbar),
@@ -157,6 +159,7 @@ pub fn toggle_on(cfg: &Config, autostart: bool, t: Toggle) -> bool {
         Toggle::Launcher => cfg.custom_start_menu,
         Toggle::Tray => cfg.system_tray,
         Toggle::Previews => cfg.window_previews,
+        Toggle::Running => cfg.running_apps,
         Toggle::Clipboard => cfg.clipboard_history,
         Toggle::Autostart => autostart,
     }
@@ -198,6 +201,7 @@ pub fn apply(cfg: &mut Config, hit: SetHit) -> bool {
         SetHit::Toggle(Toggle::Launcher) => cfg.custom_start_menu = !cfg.custom_start_menu,
         SetHit::Toggle(Toggle::Tray) => cfg.system_tray = !cfg.system_tray,
         SetHit::Toggle(Toggle::Previews) => cfg.window_previews = !cfg.window_previews,
+        SetHit::Toggle(Toggle::Running) => cfg.running_apps = !cfg.running_apps,
         SetHit::Toggle(Toggle::Clipboard) => cfg.clipboard_history = !cfg.clipboard_history,
         SetHit::Toggle(Toggle::Autostart) | SetHit::Close | SetHit::EditConfig => return false,
     }
