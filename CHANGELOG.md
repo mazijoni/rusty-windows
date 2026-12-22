@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2
+
+- **The Windows key opens Rusty's Start menu with more keyboards.** Keyboards whose software re-sends key presses
+  (Logitech G Hub, for example) were ignored, so Windows' own Start menu opened instead.
+- **Power buttons:** Lock, Sleep, Sign out, Restart and Shut down are now separate buttons. They sit at the bottom
+  right of the Start menu; hover one to see its name. In quick settings, the power icon opens a row of them.
+
 ## 0.5.1
 
 - **Sleep works.** Choosing Sleep used to do nothing, because Windows needs apps to switch on the shutdown

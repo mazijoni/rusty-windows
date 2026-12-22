@@ -1042,6 +1042,7 @@ impl App {
                 self.sys.refresh_radios();
                 self.quick.open(Page::Main);
                 self.quick.page = None;
+                self.quick.power = false;
                 self.quick.mic_muted = audio::mic_muted();
                 self.quick.dark = theme::system_dark_mode();
                 self.quick.awake = self.awake;
@@ -1298,7 +1299,7 @@ impl App {
                 None
             }
             FHit::Tray(i) => Some(Action::Tray(self.tray_items.get(i)?.clone(), TrayMouse::Left)),
-            FHit::Launch(launcher::LHit::Power) | FHit::Q(QHit::Power) => self.power_menu(),
+            FHit::Launch(launcher::LHit::Power(i)) | FHit::Q(QHit::PowerCmd(i)) => self.power_cmd(i),
             FHit::Q(q) => self.on_quick(q),
             FHit::Launch(h) => {
                 let target = self.launcher.target(h)?;
@@ -1308,16 +1309,10 @@ impl App {
         }
     }
 
-    /// Lock / sleep / sign out / restart / shut down, from the power buttons.
-    fn power_menu(&mut self) -> Option<Action> {
-        let items = [(CMD_LOCK, "Lock"), (CMD_SLEEP, "Sleep"), (CMD_SIGN_OUT, "Sign out"), (0, ""), (CMD_RESTART, "Restart"), (CMD_SHUT_DOWN, "Shut down")];
-        Some(Action::Menu(MenuRequest {
-            owner: self.flyout.as_ref()?.hwnd,
-            items: items.iter().map(|(id, label)| (*id, label.to_string(), false)).collect(),
-            ctx: MenuCtx::Power,
-            exclude: RECT::default(),
-            above: true,
-        }))
+    /// A power button (index into `launcher::POWER`): lock, sleep, sign out, restart, shut down.
+    fn power_cmd(&mut self, i: usize) -> Option<Action> {
+        let cmd = [CMD_LOCK, CMD_SLEEP, CMD_SIGN_OUT, CMD_RESTART, CMD_SHUT_DOWN].get(i).copied()?;
+        self.on_menu(cmd, &MenuCtx::Power)
     }
 
     /// Open whatever a launcher result points at.
@@ -1548,7 +1543,11 @@ impl App {
                 self.close_flyout();
                 Some(Action::Open("ms-settings:".into(), None))
             }
-            QHit::Power => self.power_menu(),
+            QHit::Power => {
+                self.quick.power = !self.quick.power;
+                None
+            }
+            QHit::PowerCmd(i) => self.power_cmd(i),
             QHit::Back => {
                 self.quick.page = None;
                 self.quick.expanded = None;
@@ -2714,6 +2713,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(0);
             }
             WM_WIN_TAP => {
+                crate::util::debug_log(|| "win tap: toggling the launcher".into());
                 with_app(|a| a.toggle_flyout(Kind::Launcher));
                 return LRESULT(0);
             }

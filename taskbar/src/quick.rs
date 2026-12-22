@@ -3,6 +3,7 @@
 use crate::audio::{AppAudio, Output};
 use crate::bluetooth::{self, BtState};
 use crate::canvas::{Align, Canvas, Font};
+use crate::launcher::POWER;
 use crate::layout::Rect;
 use crate::media::MediaInfo;
 use crate::status::Status;
@@ -63,8 +64,10 @@ pub enum QHit {
     MediaNext,
     Network,
     Settings,
-    /// Power button in the footer: lock, sleep, restart, shut down.
+    /// Power button in the footer: swaps the footer for the power buttons (and back).
     Power,
+    /// One of the power buttons; index into `launcher::POWER`.
+    PowerCmd(usize),
     Back,
     /// The on/off switch in a page header (Wi-Fi, Bluetooth).
     PageToggle,
@@ -96,6 +99,8 @@ pub struct Quick {
     pub mic_muted: Option<bool>,
     pub awake: bool,
     pub dark: bool,
+    /// The footer shows the power buttons.
+    pub power: bool,
 }
 
 /// The settings page each page links to.
@@ -106,6 +111,12 @@ pub fn settings_uri(page: Page) -> &'static str {
         Page::Bluetooth => "ms-settings:bluetooth",
         Page::Sound => "ms-settings:sound",
     }
+}
+
+/// Power button `i` in the footer (left of the close button).
+fn power_button(h: f32, i: usize) -> Rect {
+    let bw = (W - 2.0 * PAD - 48.0) / POWER.len() as f32;
+    Rect::new(PAD + i as f32 * bw, h - 56.0, bw, 48.0)
 }
 
 fn tile_label(t: Tile) -> &'static str {
@@ -248,9 +259,16 @@ impl Quick {
                         out.push((Rect::new(W - 24.0 - 3.0 * 38.0 + i as f32 * 38.0, MEDIA_Y + 18.0, 36.0, 36.0), hit));
                     }
                 }
-                out.push((Rect::new(PAD, h - 52.0, W - 190.0, 40.0), QHit::Network));
-                out.push((Rect::new(W - PAD - 84.0, h - 52.0, 40.0, 40.0), QHit::Power));
-                out.push((Rect::new(W - PAD - 40.0, h - 52.0, 40.0, 40.0), QHit::Settings));
+                if self.power {
+                    for i in 0..POWER.len() {
+                        out.push((power_button(h, i), QHit::PowerCmd(i)));
+                    }
+                    out.push((Rect::new(W - PAD - 40.0, h - 52.0, 40.0, 40.0), QHit::Power));
+                } else {
+                    out.push((Rect::new(PAD, h - 52.0, W - 190.0, 40.0), QHit::Network));
+                    out.push((Rect::new(W - PAD - 84.0, h - 52.0, 40.0, 40.0), QHit::Power));
+                    out.push((Rect::new(W - PAD - 40.0, h - 52.0, 40.0, 40.0), QHit::Settings));
+                }
             }
             page => {
                 out.push((Rect::new(8.0, 8.0, 36.0, 36.0), QHit::Back));
@@ -433,8 +451,25 @@ impl Quick {
             }
         }
 
-        // Footer: network, battery, power, settings.
+        // Footer: network, battery, power, settings; or the power buttons.
         c.fill(Rect::new(0.0, h - FOOTER_H, W, 1.0), 0.0, theme.border());
+        if self.power {
+            for (i, (glyph, name)) in POWER.iter().enumerate() {
+                let b = power_button(h, i);
+                let hit = QHit::PowerCmd(i);
+                if hover == Some(hit) {
+                    c.fill(b, rad, theme.overlay(if pressed == Some(hit) { 0.05 } else { 0.09 }));
+                }
+                c.glyph(*glyph, Rect::new(b.x, b.y + 2.0, b.w, 24.0), 14.0, text);
+                c.text(name, Rect::new(b.x, b.y + 26.0, b.w, 16.0), Font::Text, 10.0, theme.dim_text(), Align::Center);
+            }
+            let close = Rect::new(W - PAD - 40.0, h - 52.0, 40.0, 40.0);
+            if hover == Some(QHit::Power) {
+                c.fill(close, rad, theme.overlay(0.08));
+            }
+            c.glyph('\u{E711}', close, 12.0, text);
+            return;
+        }
         let net = Rect::new(PAD, h - 52.0, W - 190.0, 40.0);
         if hover == Some(QHit::Network) {
             c.fill(net, rad, theme.overlay(0.06));

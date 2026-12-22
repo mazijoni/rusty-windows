@@ -107,9 +107,18 @@ pub struct WindowInfo {
 pub enum LHit {
     Fav(usize),
     Row(usize),
-    /// The power button in the footer (lock, sleep, restart, shut down).
-    Power,
+    /// A power button in the footer; index into [`POWER`].
+    Power(usize),
 }
+
+/// The power buttons: glyph and name. App maps the index to the command.
+pub const POWER: [(char, &str); 5] = [
+    ('\u{E72E}', "Lock"),
+    ('\u{E708}', "Sleep"),
+    ('\u{F3B1}', "Sign out"),
+    ('\u{E777}', "Restart"),
+    ('\u{E7E8}', "Shut down"),
+];
 
 pub enum KeyResult {
     None,
@@ -637,7 +646,7 @@ impl Launcher {
         match hit {
             LHit::Fav(i) => Some(Target::App(self.apps.get(*self.favorites.get(i)?)?.id.clone())),
             LHit::Row(i) => self.rows.get(i).map(|e| e.target.clone()),
-            LHit::Power => None,
+            LHit::Power(_) => None,
         }
     }
 
@@ -689,7 +698,9 @@ impl Launcher {
             self.items.push((Rect::new(PAD, y + slot as f32 * ROW_H, W - 2.0 * PAD, ROW_H), LHit::Row(i)));
         }
         if self.drawn_h > 0.0 {
-            self.items.push((power_rect(self.drawn_h), LHit::Power));
+            for i in 0..POWER.len() {
+                self.items.push((power_rect(self.drawn_h, i), LHit::Power(i)));
+            }
         }
     }
 
@@ -900,7 +911,7 @@ impl Launcher {
                     }
                     c.text(e.kind, Rect::new(rect.x + rect.w - 130.0, rect.y, 116.0, rect.h), Font::Text, 11.5, dim, Align::Right);
                 }
-                LHit::Power => {}
+                LHit::Power(_) => {}
             }
         }
 
@@ -916,7 +927,9 @@ impl Launcher {
         // Footer hints.
         c.fill(Rect::new(0.0, h - FOOTER_H, W, 1.0), 0.0, theme.border());
         c.fill(Rect::new(0.0, h - FOOTER_H + 1.0, W, FOOTER_H - 1.0), 0.0, theme.overlay(0.025));
-        let hint = if self.query.starts_with(';') {
+        let hint = if let Some(LHit::Power(i)) = hover {
+            POWER[i].1
+        } else if self.query.starts_with(';') {
             "\u{21B5} paste into the window you were in   \u{00B7}   kept until you sign out"
         } else if self.query.starts_with('/') {
             "\u{21B5} open   \u{00B7}   Ctrl+\u{21B5} show in its folder"
@@ -925,20 +938,23 @@ impl Launcher {
         } else {
             "\u{2191}\u{2193} select   \u{00B7}   \u{21B5} open   \u{00B7}   Ctrl+\u{21B5} as administrator   \u{00B7}   Esc clear"
         };
-        let power = power_rect(h);
-        let footer = Rect::new(16.0, h - FOOTER_H, power.x - 16.0 - 12.0, FOOTER_H);
+        let footer = Rect::new(16.0, h - FOOTER_H, power_rect(h, 0).x - 16.0 - 12.0, FOOTER_H);
         c.text(hint, footer, Font::Text, 11.0, dim, Align::Left);
-        c.text(">  =  @  ,  ;  /  #  ?", footer, Font::Semibold, 11.0, dim, Align::Right);
-        if hover == Some(LHit::Power) {
-            c.fill(power, r, theme.overlay(0.09));
+        for (i, (glyph, _)) in POWER.iter().enumerate() {
+            let b = power_rect(h, i);
+            if hover == Some(LHit::Power(i)) {
+                c.fill(b, r, theme.overlay(0.09));
+            }
+            c.glyph(*glyph, b, 13.0, text);
         }
-        c.glyph('\u{E7E8}', power, 13.0, text);
     }
 }
 
-/// The power button, at the right end of the footer.
-fn power_rect(h: f32) -> Rect {
-    Rect::new(W - 8.0 - 32.0, h - FOOTER_H + 4.0, 32.0, FOOTER_H - 8.0)
+/// Power button `i`, in a row at the right end of the footer.
+fn power_rect(h: f32, i: usize) -> Rect {
+    const BW: f32 = 34.0;
+    let x0 = W - 8.0 - BW * POWER.len() as f32;
+    Rect::new(x0 + i as f32 * BW, h - FOOTER_H + 3.0, BW, FOOTER_H - 6.0)
 }
 
 /// "~\\Documents\\project" for a file's folder; "Recently opened" for Recent-folder links.
