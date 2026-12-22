@@ -3,6 +3,8 @@
 
 mod app;
 mod appbar;
+mod audio;
+mod bluetooth;
 mod calc;
 mod clipboard;
 mod canvas;
@@ -15,6 +17,7 @@ mod launcher;
 mod media;
 mod layout;
 mod preview;
+mod quick;
 mod render;
 mod settings_ui;
 mod shell;
@@ -24,6 +27,7 @@ mod theme;
 mod tooltip;
 mod tray;
 mod util;
+mod wifi;
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};

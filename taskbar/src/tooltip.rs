@@ -89,6 +89,15 @@ impl Tooltip {
         }
     }
 
+    /// Windows keeps an owned window above its owner: owning the label by the flyout keeps
+    /// labels over background-app icons in front of the panel (it otherwise covered them
+    /// whenever it was brought forward).
+    pub fn set_owner(&self, owner: HWND) {
+        unsafe {
+            SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, owner.0 as isize);
+        }
+    }
+
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = Some(theme);
         theme::apply_window_style(self.hwnd, Backdrop::Acrylic, &theme, true, true);

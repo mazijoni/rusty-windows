@@ -34,6 +34,8 @@ pub struct Frame<'a> {
     pub visible: bool,
     pub time: &'a [u16],
     pub date: &'a [u16],
+    /// Per app (group index): (making sound, muted) for the speaker badge.
+    pub audio: &'a [Option<(bool, bool)>],
 }
 
 struct Target {
@@ -243,6 +245,18 @@ impl Renderer {
                         dest.y -= if f.dock { 2.5 } else { 1.0 };
                         let bmp = bitmap(&g.icon, &mut || icons.get(&g.icon));
                         draw_icon(bmp, dest);
+
+                        // Speaker badge: this app is making sound (or is muted).
+                        if let Some(Some((playing, muted))) = f.audio.get(i)
+                            && (*playing || *muted)
+                        {
+                            let d = (size * 0.42).clamp(14.0, 20.0);
+                            let badge = Rect::new(dest.x + dest.w - d * 0.7, dest.y - d * 0.25, d, d);
+                            fill(badge, d / 2.0, if *muted { rgba(0.45, 0.45, 0.48, 1.0) } else { theme.accent });
+                            brush.SetColor(&if *muted { rgba(1.0, 1.0, 1.0, 1.0) } else { theme.on_accent() });
+                            let g: Vec<u16> = (if *muted { '\u{E74F}' } else { '\u{E995}' }).to_string().encode_utf16().collect();
+                            rt.DrawText(&g, &self.glyph_small, &badge.d2d(), brush, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+                        }
 
                         if !g.windows.is_empty() {
                             let (cx, _) = r.center();

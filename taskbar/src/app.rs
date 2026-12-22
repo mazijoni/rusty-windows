@@ -7,7 +7,11 @@ use crate::clipboard;
 use crate::files;
 use crate::keyhook::{self, WM_WIN_KEY, WM_WIN_TAP};
 use crate::layout::{self, Content, Hit, Layout};
+use crate::audio;
+use crate::bluetooth::{Bluetooth, WM_BLUETOOTH};
 use crate::preview::{PHit, Preview};
+use crate::quick::{self, Page, QHit, Quick, Tile};
+use crate::wifi::{WM_WIFI, Wifi};
 use crate::render::{Frame, Renderer};
 use crate::shell;
 use crate::media::{Media, MediaCmd, MediaInfo, WM_MEDIA_CHANGED};
@@ -36,7 +40,7 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, ReleaseCapture, SendInput, SetCapture,
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_A, VK_CONTROL, VK_D, VK_E, VK_ESCAPE, VK_MENU, VK_N, VK_TAB, VK_V,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_A, VK_CONTROL, VK_D, VK_E, VK_ESCAPE, VK_MENU, VK_N, VK_RETURN, VK_TAB, VK_V,
 };
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -52,6 +56,8 @@ const TIMER_PREVIEW: usize = 8;
 const TIMER_PREVIEW_CHECK: usize = 9;
 const PREVIEW_DELAY_MS: u32 = 380;
 const TIMER_PEEK: usize = 10;
+/// While the dock is shown: which apps are making sound (speaker badges).
+const TIMER_AUDIO: usize = 11;
 /// Resting on a preview card this long shows only that window.
 const PEEK_DELAY_MS: u32 = 300;
 /// HSHELL_REDRAW | HSHELL_HIGHBIT (not exported by windows-rs).
@@ -69,6 +75,7 @@ const CMD_NEW: u32 = 1;
 const CMD_PIN: u32 = 2;
 const CMD_UNPIN: u32 = 3;
 const CMD_CLOSE: u32 = 4;
+const CMD_MUTE_APP: u32 = 5;
 const CMD_TASKMGR: u32 = 10;
 const CMD_SETTINGS: u32 = 11;
 const CMD_RELOAD: u32 = 12;
@@ -283,6 +290,15 @@ struct App {
     sys: SystemStatus,
     launcher: Launcher,
     clips: clipboard::History,
+    quick: Quick,
+    /// A quick-settings slider being dragged, and its hit area (DIPs).
+    quick_drag: Option<(QHit, layout::Rect)>,
+    wifi: Wifi,
+    bt: Bluetooth,
+    /// Keep-awake is on (the PC and screen don't sleep).
+    awake: bool,
+    /// Apps with audio, for the dock's speaker badges and per-app volume.
+    app_audio: Vec<audio::AppAudio>,
     media: Media,
     media_info: Option<MediaInfo>,
     media_art: Option<(String, Option<IWICBitmapSource>)>,
@@ -341,6 +357,12 @@ impl App {
             sys: SystemStatus::new(hwnd),
             launcher: Launcher::new(),
             clips: clipboard::History::default(),
+            quick: Quick::default(),
+            quick_drag: None,
+            wifi: Wifi::start(hwnd),
+            bt: Bluetooth::start(hwnd),
+            awake: false,
+            app_audio: Vec::new(),
             media: Media::start(hwnd),
             media_info: None,
             media_art: None,
@@ -384,6 +406,10 @@ impl App {
             .and_then(|p| self.icons.get(&IconSource::File(p.to_string_lossy().into_owned())));
         self.apply_style();
         self.apply_theme_to_popups();
+        // Labels must stay above the flyout (see Tooltip::set_owner).
+        if let (Some(t), Some(f)) = (&self.tooltip, &self.flyout) {
+            t.set_owner(f.hwnd);
+        }
         appbar::register(self.hwnd);
         clipboard::listen(self.hwnd);
         if self.cfg.system_tray {
@@ -649,6 +675,8 @@ impl App {
         if visible {
             // Volume may have changed while hidden (keyboard keys, another device).
             self.sys.refresh_volume();
+            self.app_audio = audio::apps();
+            self.set_timer(TIMER_AUDIO, 1000);
             unsafe {
                 let _ = SetWindowPos(
                     self.hwnd,
@@ -966,6 +994,7 @@ impl App {
             visible: true,
             time: &self.time,
             date: &self.date,
+            audio: &self.group_audio(),
         };
         self.renderer.draw(self.hwnd, &frame, &mut self.icons);
     }
@@ -992,7 +1021,7 @@ impl App {
             Kind::Launcher => (launcher::W, self.launcher.height().min(max_h)),
             Kind::Settings => (settings_ui::W, settings_ui::height().min(max_h)),
             Kind::Tray => flyout::tray_size(self.tray_items.len()),
-            Kind::Quick => (flyout::QUICK_W, flyout::quick_height(self.media_info.is_some())),
+            Kind::Quick => (quick::W, self.quick.height(self.media_info.is_some()).min(max_h.max(300.0))),
         }
     }
 
@@ -1011,6 +1040,11 @@ impl App {
                 self.sys.refresh_net();
                 self.sys.refresh_battery();
                 self.sys.refresh_radios();
+                self.quick.open(Page::Main);
+                self.quick.page = None;
+                self.quick.mic_muted = audio::mic_muted();
+                self.quick.dark = theme::system_dark_mode();
+                self.quick.awake = self.awake;
             }
             Kind::Tray | Kind::Settings => {}
         }
@@ -1112,7 +1146,12 @@ impl App {
             Kind::Tray => flyout::draw_tray(&mut f.canvas, &theme, &self.tray_items, self.rusty_icon.clone(), f.hover, f.pressed),
             Kind::Quick => {
                 let art = self.media_art.as_ref().and_then(|(_, a)| a.clone());
-                flyout::draw_quick(&mut f.canvas, &theme, &self.sys.status, self.media_info.as_ref(), art, f.hover, f.pressed)
+                let q = |h: Option<FHit>| match h {
+                    Some(FHit::Q(q)) => Some(q),
+                    _ => None,
+                };
+                let (hover, pressed) = (q(f.hover), q(f.pressed));
+                self.quick.draw(&mut f.canvas, &theme, &self.sys.status, self.media_info.as_ref(), art, hover, pressed)
             }
             Kind::Launcher => {
                 let hover = match f.hover {
@@ -1138,7 +1177,7 @@ impl App {
         let f = self.flyout.as_mut()?;
         match f.kind? {
             Kind::Tray => flyout::tray_items(self.tray_items.len()).into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h),
-            Kind::Quick => flyout::quick_items(&self.sys.status, self.media_info.is_some()).into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h),
+            Kind::Quick => self.quick.items(self.media_info.is_some()).into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| FHit::Q(h)),
             Kind::Launcher => self.launcher.hit(x, y).map(FHit::Launch),
             Kind::Settings => {
                 f.set_items = settings_ui::items(&mut f.canvas);
@@ -1166,9 +1205,7 @@ impl App {
         let dragging = self.flyout.as_ref().is_some_and(|f| f.dragging);
         if dragging {
             let s = 96.0 / self.dpi as f32;
-            self.sys.set_volume(flyout::slider_value(x as f32 * s));
-            self.invalidate_flyout();
-            invalidate(self.hwnd);
+            self.drag_quick_slider(x as f32 * s);
             return;
         }
         let Some(f) = &mut self.flyout else { return };
@@ -1203,16 +1240,44 @@ impl App {
         self.update_tooltip();
     }
 
+    /// Move a quick-settings slider (volume or an app's volume) to `x` (DIPs).
+    fn drag_quick_slider(&mut self, x: f32) {
+        let Some((hit, r)) = self.quick_drag else { return };
+        let v = self.quick.slider_value(hit, r, x);
+        match hit {
+            QHit::Slider => {
+                self.sys.set_volume(v);
+                invalidate(self.hwnd);
+            }
+            QHit::AppSlider(i) => {
+                if let Some(a) = self.quick.apps.get_mut(i) {
+                    a.volume = v;
+                    a.muted = false;
+                    audio::set_app_volume(&a.exe.clone(), v);
+                }
+            }
+            _ => {}
+        }
+        self.invalidate_flyout();
+    }
+
     fn on_flyout_down(&mut self, x: i32, y: i32) {
         let hit = self.flyout_hit(x, y);
-        if hit == Some(FHit::Slider) {
-            let s = 96.0 / self.dpi as f32;
-            self.sys.set_volume(flyout::slider_value(x as f32 * s));
-            invalidate(self.hwnd);
+        let s = 96.0 / self.dpi as f32;
+        self.quick_drag = match hit {
+            Some(FHit::Q(q @ (QHit::Slider | QHit::AppSlider(_)))) => {
+                let media = self.media_info.is_some();
+                self.quick.items(media).into_iter().find(|(_, h)| *h == q).map(|(r, _)| (q, r))
+            }
+            _ => None,
+        };
+        if self.quick_drag.is_some() {
+            self.drag_quick_slider(x as f32 * s);
         }
+        let dragging = self.quick_drag.is_some();
         let Some(f) = &mut self.flyout else { return };
         f.pressed = hit;
-        f.dragging = hit == Some(FHit::Slider);
+        f.dragging = dragging;
         invalidate(f.hwnd);
         self.label_suppressed = true;
         self.update_tooltip();
@@ -1233,53 +1298,7 @@ impl App {
                 None
             }
             FHit::Tray(i) => Some(Action::Tray(self.tray_items.get(i)?.clone(), TrayMouse::Left)),
-            FHit::Wifi => {
-                let on = self.sys.status.wifi_radio != Some(true);
-                self.sys.set_radio(true, on);
-                self.invalidate_flyout();
-                None
-            }
-            FHit::Bluetooth => {
-                let on = self.sys.status.bt_radio != Some(true);
-                self.sys.set_radio(false, on);
-                self.invalidate_flyout();
-                None
-            }
-            FHit::Mute => {
-                self.sys.toggle_mute();
-                self.invalidate_flyout();
-                invalidate(self.hwnd);
-                None
-            }
-            FHit::Slider => None,
-            FHit::MediaPlay | FHit::MediaNext | FHit::MediaPrev => {
-                let cmd = match hit? {
-                    FHit::MediaPlay => MediaCmd::PlayPause,
-                    FHit::MediaNext => MediaCmd::Next,
-                    _ => MediaCmd::Prev,
-                };
-                // Flip the icon at once; the real state follows.
-                if cmd == MediaCmd::PlayPause
-                    && let Some(m) = &mut self.media_info
-                {
-                    m.playing = !m.playing;
-                }
-                self.media.send(cmd);
-                self.invalidate_flyout();
-                None
-            }
-            FHit::Settings => {
-                self.close_flyout();
-                Some(Action::Open("ms-settings:".into(), None))
-            }
-            FHit::Device => {
-                self.close_flyout();
-                Some(Action::Open("ms-settings:sound".into(), None))
-            }
-            FHit::Network => {
-                self.close_flyout();
-                Some(Action::Open("ms-settings:network-status".into(), None))
-            }
+            FHit::Q(q) => self.on_quick(q),
             FHit::Launch(h) => {
                 let target = self.launcher.target(h)?;
                 self.run_target(target, ctrl_down())
@@ -1413,6 +1432,226 @@ impl App {
         None
     }
 
+    /// Refresh what the Sound page lists.
+    fn refresh_sound(&mut self) {
+        self.quick.outputs = audio::outputs();
+        let mut apps = audio::apps();
+        apps.sort_by(|a, b| b.playing.cmp(&a.playing).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        self.quick.apps = apps;
+    }
+
+    fn set_awake(&mut self, on: bool) {
+        use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+        self.awake = on;
+        self.quick.awake = on;
+        unsafe {
+            SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS });
+        }
+    }
+
+    fn on_quick(&mut self, hit: QHit) -> Option<Action> {
+        let mut relayout = false;
+        let action = match hit {
+            QHit::Tile(Tile::Wifi) => {
+                let on = self.sys.status.wifi_radio != Some(true);
+                self.sys.set_radio(true, on);
+                None
+            }
+            QHit::Tile(Tile::Bluetooth) => {
+                let on = self.sys.status.bt_radio != Some(true);
+                self.sys.set_radio(false, on);
+                None
+            }
+            QHit::Tile(Tile::DarkMode) => {
+                shell::toggle_dark_mode();
+                self.quick.dark = !self.quick.dark;
+                None
+            }
+            QHit::Tile(Tile::Mic) => {
+                if let Some(m) = self.quick.mic_muted {
+                    audio::set_mic_muted(!m);
+                }
+                self.quick.mic_muted = audio::mic_muted();
+                None
+            }
+            QHit::Tile(Tile::Awake) => {
+                self.set_awake(!self.awake);
+                None
+            }
+            QHit::Tile(Tile::Project) => {
+                self.close_flyout();
+                Some(Action::WinKey(0x50)) // Win+P
+            }
+            QHit::More(Tile::Wifi) => {
+                self.quick.open(Page::Wifi);
+                self.quick.wifi = self.wifi.snapshot();
+                self.wifi.scan();
+                relayout = true;
+                None
+            }
+            QHit::More(Tile::Bluetooth) => {
+                self.quick.open(Page::Bluetooth);
+                self.quick.bt = self.bt.snapshot();
+                self.bt.refresh();
+                relayout = true;
+                None
+            }
+            QHit::More(_) => None,
+            QHit::SoundMore => {
+                self.quick.open(Page::Sound);
+                self.refresh_sound();
+                relayout = true;
+                None
+            }
+            QHit::Mute => {
+                self.sys.toggle_mute();
+                invalidate(self.hwnd);
+                None
+            }
+            QHit::Slider | QHit::AppSlider(_) | QHit::Password => None,
+            QHit::MediaPlay | QHit::MediaNext | QHit::MediaPrev => {
+                let cmd = match hit {
+                    QHit::MediaPlay => MediaCmd::PlayPause,
+                    QHit::MediaNext => MediaCmd::Next,
+                    _ => MediaCmd::Prev,
+                };
+                // Flip the icon at once; the real state follows.
+                if cmd == MediaCmd::PlayPause
+                    && let Some(m) = &mut self.media_info
+                {
+                    m.playing = !m.playing;
+                }
+                self.media.send(cmd);
+                None
+            }
+            QHit::Network => {
+                if self.sys.status.wifi_radio.is_some() {
+                    return self.on_quick(QHit::More(Tile::Wifi));
+                }
+                self.close_flyout();
+                Some(Action::Open("ms-settings:network-status".into(), None))
+            }
+            QHit::Settings => {
+                self.close_flyout();
+                Some(Action::Open("ms-settings:".into(), None))
+            }
+            QHit::Back => {
+                self.quick.page = None;
+                self.quick.expanded = None;
+                relayout = true;
+                None
+            }
+            QHit::PageToggle => {
+                let wifi = self.quick.page() == Page::Wifi;
+                let cur = if wifi { self.sys.status.wifi_radio } else { self.sys.status.bt_radio };
+                self.sys.set_radio(wifi, cur != Some(true));
+                None
+            }
+            QHit::Net(i) => {
+                self.quick.expanded = if self.quick.expanded == Some(i) { None } else { Some(i) };
+                self.quick.password.clear();
+                self.quick.wifi.error = None;
+                relayout = true;
+                None
+            }
+            QHit::NetAction => {
+                let n = self.quick.expanded.and_then(|i| self.quick.wifi.networks.get(i)).cloned()?;
+                if n.connected {
+                    self.wifi.disconnect();
+                } else {
+                    let pw = (!self.quick.password.is_empty()).then(|| self.quick.password.clone());
+                    self.wifi.connect(&n.ssid, pw);
+                }
+                self.quick.password.clear();
+                self.quick.wifi.scanning = true;
+                None
+            }
+            QHit::Bt(i) => {
+                let d = self.quick.bt.devices.get(i)?;
+                if d.can_connect {
+                    return self.on_quick(QHit::BtAction(i));
+                }
+                self.close_flyout();
+                Some(Action::Open("ms-settings:bluetooth".into(), None))
+            }
+            QHit::BtAction(i) => {
+                let d = self.quick.bt.devices.get_mut(i)?;
+                if !d.busy {
+                    d.busy = true;
+                    self.bt.set_connected(d.address, !d.connected);
+                }
+                None
+            }
+            QHit::Output(i) => {
+                let id = self.quick.outputs.get(i)?.id.clone();
+                audio::set_default_output(&id);
+                self.sys.refresh_device();
+                self.refresh_sound();
+                invalidate(self.hwnd);
+                None
+            }
+            QHit::AppMute(i) => {
+                let a = self.quick.apps.get(i)?.clone();
+                audio::set_app_muted(&a.exe, !a.muted);
+                self.refresh_sound();
+                None
+            }
+            QHit::PageSettings => {
+                let uri = quick::settings_uri(self.quick.page());
+                self.close_flyout();
+                Some(Action::Open(uri.into(), None))
+            }
+        };
+        if relayout {
+            self.layout_flyout();
+        }
+        self.invalidate_flyout();
+        action
+    }
+
+    /// The audio entry for a dock app (matched by exe, which covers browsers' helper processes).
+    fn audio_for(&self, i: usize) -> Option<&audio::AppAudio> {
+        let g = self.model.groups.get(i)?;
+        let key = g.launch.as_deref().map(|l| l.to_lowercase()).filter(|l| l.ends_with(".exe")).unwrap_or_else(|| g.key.clone());
+        self.app_audio.iter().find(|a| a.exe == key || a.exe == g.key)
+    }
+
+    fn group_audio(&self) -> Vec<Option<(bool, bool)>> {
+        (0..self.model.groups.len()).map(|i| self.audio_for(i).map(|a| (a.playing, a.muted))).collect()
+    }
+
+    /// Re-read which apps make sound; repaint when the badges change.
+    fn on_audio_timer(&mut self) {
+        if !self.visible {
+            self.kill_timer(TIMER_AUDIO);
+            return;
+        }
+        let before = self.group_audio();
+        self.app_audio = audio::apps();
+        if self.group_audio() != before {
+            invalidate(self.hwnd);
+        }
+    }
+
+    /// Scroll over a dock app: change that app's volume only.
+    fn on_dock_wheel(&mut self, delta: i32) {
+        let Some(Hit::Group(i)) = self.hover else { return };
+        if self.app_audio.is_empty() {
+            self.app_audio = audio::apps();
+        }
+        let Some(a) = self.audio_for(i).cloned() else { return };
+        let v = (a.volume + delta as f32 / 120.0 * 0.05).clamp(0.0, 1.0);
+        audio::set_app_volume(&a.exe, v);
+        if let Some(e) = self.app_audio.iter_mut().find(|e| e.exe == a.exe) {
+            e.volume = v;
+            e.muted = false;
+        }
+        self.close_preview();
+        self.label_suppressed = false;
+        self.update_tooltip();
+        invalidate(self.hwnd);
+    }
+
     fn on_flyout_right(&mut self, x: i32, y: i32) -> Option<Action> {
         match self.flyout_hit(x, y)? {
             FHit::Rusty => Some(self.dock_menu(None)),
@@ -1446,10 +1685,14 @@ impl App {
     fn on_flyout_wheel(&mut self, delta: i32) {
         match self.flyout.as_ref().and_then(|f| f.kind) {
             Some(Kind::Launcher) => self.launcher.wheel(delta),
-            Some(Kind::Quick) => {
+            Some(Kind::Quick) if self.quick.page() == Page::Main => {
                 let v = self.sys.status.volume + delta as f32 / 120.0 * 0.02;
                 self.sys.set_volume(v);
                 invalidate(self.hwnd);
+            }
+            Some(Kind::Quick) => {
+                self.quick.wheel(delta);
+                self.layout_flyout();
             }
             _ => return,
         }
@@ -1458,6 +1701,19 @@ impl App {
 
     fn on_flyout_key(&mut self, vk: u16) -> Option<Action> {
         let kind = self.flyout.as_ref().and_then(|f| f.kind)?;
+        if kind == Kind::Quick && self.quick.page() != Page::Main {
+            match vk {
+                v if v == VK_ESCAPE.0 => {
+                    if self.quick.expanded.take().is_none() {
+                        self.quick.page = None;
+                    }
+                    self.layout_flyout();
+                }
+                v if v == VK_RETURN.0 && self.quick.expanded.is_some() => return self.on_quick(QHit::NetAction),
+                _ => {}
+            }
+            return None;
+        }
         if kind != Kind::Launcher {
             if vk == VK_ESCAPE.0 {
                 self.close_flyout();
@@ -1514,6 +1770,21 @@ impl App {
     }
 
     fn on_flyout_char(&mut self, c: char) {
+        // Typing a Wi-Fi password.
+        if self.flyout.as_ref().and_then(|f| f.kind) == Some(Kind::Quick)
+            && self.quick.page() == Page::Wifi
+            && self.quick.expanded.is_some()
+        {
+            match c {
+                '\u{8}' => {
+                    self.quick.password.pop();
+                }
+                c if !c.is_control() && self.quick.password.len() < 128 => self.quick.password.push(c),
+                _ => return,
+            }
+            self.invalidate_flyout();
+            return;
+        }
         if self.flyout.as_ref().and_then(|f| f.kind) == Some(Kind::Launcher) && self.launcher.on_char(c) {
             // Results change the height; the top edge stays put.
             self.layout_flyout();
@@ -1726,7 +1997,14 @@ impl App {
     fn tooltip_text(&self, hit: Hit) -> String {
         match hit {
             Hit::Start => "Start".into(),
-            Hit::Group(i) => self.model.groups.get(i).map(|g| g.name.clone()).unwrap_or_default(),
+            Hit::Group(i) => {
+                let name = self.model.groups.get(i).map(|g| g.name.clone()).unwrap_or_default();
+                match self.audio_for(i) {
+                    Some(a) if a.muted => format!("{name}  \u{00B7}  muted"),
+                    Some(a) => format!("{name}  \u{00B7}  volume {}%  (scroll to change)", (a.volume * 100.0).round()),
+                    None => name,
+                }
+            }
             Hit::Chevron => "Background apps".into(),
             Hit::Quick => {
                 let s = &self.sys.status;
@@ -1746,7 +2024,8 @@ impl App {
             .and_then(|f| f.hover)
             .filter(|_| can_show)
             .and_then(|h| self.flyout_tooltip(h))
-            .map(|(t, rc)| (t, rc, rc.top));
+            // Beside the item, on the side away from the dock (above it for a bottom dock).
+            .map(|(t, rc)| (t, rc, if self.cfg.edge == Edge::Bottom { rc.top } else { rc.bottom }));
         let target = flyout_target.or_else(|| {
             // Dock labels only when no flyout or previews are open (they'd overlap them).
             let hit = self.hover.filter(|_| can_show && !self.flyout_open() && !self.preview_open())?;
@@ -1925,6 +2204,12 @@ impl App {
                     items.push((CMD_NEW, "New window", false));
                     items.push(if g.pinned { (CMD_UNPIN, "Unpin from dock", false) } else { (CMD_PIN, "Pin to dock", false) });
                 }
+                if let Some(i) = self.model.groups.iter().position(|x| x.key == g.key)
+                    && let Some(a) = self.audio_for(i)
+                {
+                    items.push((0, "", false));
+                    items.push((CMD_MUTE_APP, "Mute this app", a.muted));
+                }
                 if !g.windows.is_empty() {
                     items.push((0, "", false));
                     items.push((CMD_CLOSE, if g.windows.len() == 1 { "Close window" } else { "Close all windows" }, false));
@@ -1978,6 +2263,15 @@ impl App {
                 None
             }
             CMD_CLOSE => Some(Action::Close(group?.windows)),
+            CMD_MUTE_APP => {
+                let key = group?.key;
+                let i = self.model.groups.iter().position(|g| g.key == key)?;
+                let a = self.audio_for(i)?.clone();
+                audio::set_app_muted(&a.exe, !a.muted);
+                self.app_audio = audio::apps();
+                invalidate(self.hwnd);
+                None
+            }
             CMD_TASKMGR => Some(Action::Open("taskmgr.exe".into(), None)),
             CMD_RUSTY_SETTINGS => {
                 self.open_flyout(Kind::Settings);
@@ -2288,6 +2582,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 return LRESULT(0);
             }
+            WM_MOUSEWHEEL => {
+                let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as i32;
+                with_app(|a| a.on_dock_wheel(delta));
+                return LRESULT(0);
+            }
             WM_CAPTURECHANGED => {
                 // Lost the mouse mid-drag (Alt+Tab, a popup...): drop where it is.
                 with_app(|a| {
@@ -2338,6 +2637,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     TIMER_PEEK => {
                         with_app(App::on_peek_timer);
                     }
+                    TIMER_AUDIO => {
+                        with_app(App::on_audio_timer);
+                    }
                     TIMER_REHIDE => {
                         let _ = KillTimer(Some(hwnd), TIMER_REHIDE);
                         appbar::hide_system_taskbar();
@@ -2377,6 +2679,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             WM_CLIPBOARDUPDATE => {
                 with_app(|a| a.clips.on_update(a.hwnd));
+                return LRESULT(0);
+            }
+            WM_WIFI => {
+                with_app(|a| {
+                    let mut st = a.wifi.snapshot();
+                    if a.quick.wifi.error.is_none() && st.error.is_some() && a.quick.expanded.is_none() {
+                        st.error = None;
+                    }
+                    a.quick.wifi = st;
+                    if a.flyout.as_ref().and_then(|f| f.kind) == Some(Kind::Quick) && a.quick.page() == Page::Wifi {
+                        a.sys.refresh_net();
+                        a.layout_flyout();
+                    }
+                });
+                return LRESULT(0);
+            }
+            WM_BLUETOOTH => {
+                with_app(|a| {
+                    a.quick.bt = a.bt.snapshot();
+                    if a.flyout.as_ref().and_then(|f| f.kind) == Some(Kind::Quick) && a.quick.page() == Page::Bluetooth {
+                        a.layout_flyout();
+                    }
+                });
                 return LRESULT(0);
             }
             WM_MEDIA_CHANGED => {

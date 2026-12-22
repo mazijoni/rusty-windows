@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+- **Quick settings pages, like Windows':** the arrows on Wi-Fi and Bluetooth, and beside the volume, open
+  - **Wi-Fi:** nearby networks with signal strength; connect (with a password if needed) or disconnect.
+  - **Bluetooth:** paired devices and whether they're connected; connect or disconnect headphones and speakers.
+  - **Sound:** choose the output device, and a volume slider for every app.
+- **New tiles:** Dark mode, Microphone (mute it from anywhere), Keep awake (the PC and screen won't sleep while it's on)
+  and Project. The settings gear moved to the corner.
+- **Which app is making that sound?** Apps playing audio get a speaker badge on the dock. Scroll over an app to
+  change just its volume; right-click it to mute it.
+- Fixed: labels over background-app icons slipped behind the panel, and sat on top of the icon when the dock is at the
+  top.
+
 ## 0.4.0
 
 - **Drag apps to reorder them** on the dock. Dropping a running app among the pinned ones pins it there.

@@ -84,8 +84,13 @@ it's empty.
 
 ### Quick settings
 
-<kbd>Win</kbd> <kbd>A</kbd> or the network/volume button: Wi-Fi and Bluetooth, volume and output device, what's playing
-with play/pause and skip, network and battery.
+<kbd>Win</kbd> <kbd>A</kbd> or the network/volume button: Wi-Fi, Bluetooth, dark mode, microphone mute, keep awake and
+project; volume; what's playing with play/pause and skip; network and battery. The arrows open full pages, like
+Windows' own:
+
+- **Wi-Fi:** nearby networks; connect (with a password) or disconnect.
+- **Bluetooth:** paired devices; connect or disconnect headphones and speakers.
+- **Sound:** pick the output device, and set each app's volume.
 
 <p align="center"><img src="docs/screenshots/quick-settings.png" alt="Quick settings with Wi-Fi, Bluetooth, volume and media controls"></p>
 
@@ -98,6 +103,11 @@ Nine themes, each with its own colors, plus any accent color, three corner style
 Click `^` on the dock, then the Rusty icon, for **Rusty settings**. Changes apply as you click them.
 
 <p align="center"><img src="docs/screenshots/settings.png" width="420" alt="Rusty settings: themes, accent colors, corners, dock style, size, position and switches"></p>
+
+### Sound, per app
+
+Apps making sound get a little speaker on their dock icon, so you can see what's playing. Scroll over an app to change
+just its volume, or right-click it to mute it. Windows only has this hidden in the volume mixer.
 
 ### And the rest
 
@@ -120,6 +130,7 @@ Click `^` on the dock, then the Rusty icon, for **Rusty settings**. Changes appl
 | <kbd>Win</kbd> <kbd>E</kbd> | your file manager (when it isn't File Explorer) |
 | Click an app | open, switch to or minimize it (cycles through its windows) |
 | Drag an app | move it on the dock |
+| Scroll over an app | change that app's volume |
 | Middle-click an app | new window |
 | Right-click an app | new window, pin/unpin, close |
 | Right-click the dock | Rusty settings, Task Manager, auto-hide, exit… |
@@ -157,6 +168,8 @@ cargo build --release
 | `preview.rs` | live window previews and peek |
 | `launcher.rs` / `calc.rs` | launcher (apps from `shell:AppsFolder`, files, ranking, prefixes) and its calculator |
 | `clipboard.rs` / `media.rs` | clipboard history; now playing (Windows media controls) |
+| `quick.rs` | quick settings and its Wi-Fi, Bluetooth and Sound pages |
+| `audio.rs` / `wifi.rs` / `bluetooth.rs` | outputs, per-app volume, microphone; Wi-Fi networks; Bluetooth devices |
 | `files.rs` | the chosen file manager (File Explorer, Arke or another) |
 | `settings_ui.rs` | Rusty settings panel |
 | `flyout.rs` / `canvas.rs` | flyout panels and their drawing |
