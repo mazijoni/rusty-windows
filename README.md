@@ -180,4 +180,4 @@ with the exe, a zip, the install scripts and checksums.
 - Tray icons of apps running as administrator can't be clicked unless Rusty Taskbar runs as administrator too.
 - Other programs that replace the taskbar or hook the Windows key will conflict with it. Use one at a time.
 
-Inspired by [Hull](https://github.com/vyeos/hull). MIT licensed.
+MIT licensed.
