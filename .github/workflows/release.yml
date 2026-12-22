@@ -1,0 +1,92 @@
+# Publishes a release whenever the version in Cargo.toml changes:
+# bump `version` under [workspace.package], add a section to CHANGELOG.md, push to main.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Is this version released yet?
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if (-not $v) { throw 'No version found in Cargo.toml' }
+          $exists = [bool](git tag -l "v$v")
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "exists=$($exists.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          if ($exists) { Write-Host "v$v is already released; nothing to do." } else { Write-Host "Releasing v$v" }
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.version.outputs.exists == 'false'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.version.outputs.exists == 'false'
+
+      - name: Test
+        if: steps.version.outputs.exists == 'false'
+        run: cargo test --release
+
+      - name: Build
+        if: steps.version.outputs.exists == 'false'
+        run: cargo build --release
+
+      - name: Package
+        if: steps.version.outputs.exists == 'false'
+        shell: pwsh
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          New-Item -ItemType Directory -Force dist, dist/zip | Out-Null
+          Copy-Item target/release/rusty-taskbar.exe dist/
+          Copy-Item uninstall.ps1, install.ps1 dist/
+          Copy-Item target/release/rusty-taskbar.exe, install.ps1, uninstall.ps1, README.md, LICENSE dist/zip/
+          Compress-Archive -Path dist/zip/* -DestinationPath "dist/rusty-taskbar-$v-windows-x64.zip"
+          Push-Location dist
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii SHA256SUMS
+          Get-Content SHA256SUMS
+          Pop-Location
+
+          # Release notes: this version's section of CHANGELOG.md, then the install steps.
+          $changelog = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($changelog, "(?ms)^## \[?$([regex]::Escape($v))\]?[^\n]*\n(.*?)(?=^## |\z)")
+          $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Rusty Taskbar $v" }
+          $install = @(
+            '', '## Install', '',
+            'Run this in PowerShell (no administrator rights needed):', '',
+            '```powershell',
+            'irm https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1 | iex',
+            '```', '',
+            "Or download ``rusty-taskbar-$v-windows-x64.zip``, unzip it and run ``install.ps1``. Already installed? Type ``>update`` in the launcher, or run the line above again.",
+            '',
+            'Windows SmartScreen may warn that the app is unrecognised (it is not code-signed yet): choose **More info**, then **Run anyway**. `SHA256SUMS` lists the checksums of every file.'
+          ) -join "`n"
+          Set-Content -Encoding utf8 dist/notes.md ($notes + "`n" + $install)
+
+      - name: Publish
+        if: steps.version.outputs.exists == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          gh release create "v$v" `
+            dist/rusty-taskbar.exe dist/install.ps1 dist/uninstall.ps1 "dist/rusty-taskbar-$v-windows-x64.zip" dist/SHA256SUMS `
+            --title "Rusty Taskbar $v" --notes-file dist/notes.md --target $env:GITHUB_SHA
