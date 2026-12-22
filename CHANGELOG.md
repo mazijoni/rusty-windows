@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- **Sleep works.** Choosing Sleep used to do nothing, because Windows needs apps to switch on the shutdown
+  permission first and Rusty didn't.
+- **Power button** in the Start menu footer and in quick settings: Lock, Sleep, Sign out, Restart, Shut down.
+
 ## 0.5.0
 
 - **Quick settings pages, like Windows':** the arrows on Wi-Fi and Bluetooth, and beside the volume, open

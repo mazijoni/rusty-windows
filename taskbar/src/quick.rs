@@ -63,6 +63,8 @@ pub enum QHit {
     MediaNext,
     Network,
     Settings,
+    /// Power button in the footer: lock, sleep, restart, shut down.
+    Power,
     Back,
     /// The on/off switch in a page header (Wi-Fi, Bluetooth).
     PageToggle,
@@ -246,7 +248,8 @@ impl Quick {
                         out.push((Rect::new(W - 24.0 - 3.0 * 38.0 + i as f32 * 38.0, MEDIA_Y + 18.0, 36.0, 36.0), hit));
                     }
                 }
-                out.push((Rect::new(PAD, h - 52.0, W - 150.0, 40.0), QHit::Network));
+                out.push((Rect::new(PAD, h - 52.0, W - 190.0, 40.0), QHit::Network));
+                out.push((Rect::new(W - PAD - 84.0, h - 52.0, 40.0, 40.0), QHit::Power));
                 out.push((Rect::new(W - PAD - 40.0, h - 52.0, 40.0, 40.0), QHit::Settings));
             }
             page => {
@@ -430,19 +433,24 @@ impl Quick {
             }
         }
 
-        // Footer: network, battery, settings.
+        // Footer: network, battery, power, settings.
         c.fill(Rect::new(0.0, h - FOOTER_H, W, 1.0), 0.0, theme.border());
-        let net = Rect::new(PAD, h - 52.0, W - 150.0, 40.0);
+        let net = Rect::new(PAD, h - 52.0, W - 190.0, 40.0);
         if hover == Some(QHit::Network) {
             c.fill(net, rad, theme.overlay(0.06));
         }
         c.glyph(s.net_glyph(), Rect::new(net.x, net.y, 40.0, 40.0), 15.0, text);
         c.text(&s.net_label(), Rect::new(net.x + 40.0, net.y, net.w - 44.0, 40.0), Font::Text, 12.0, text, Align::Left);
         if let (Some((pct, _)), Some(g)) = (s.battery, s.battery_glyph()) {
-            let r = Rect::new(W - 120.0, h - 52.0, 60.0, 40.0);
+            let r = Rect::new(W - 160.0, h - 52.0, 60.0, 40.0);
             c.glyph(g, Rect::new(r.x, r.y, 22.0, 40.0), 15.0, text);
             c.text(&format!("{pct}%"), Rect::new(r.x + 22.0, r.y, 38.0, 40.0), Font::Text, 12.0, text, Align::Left);
         }
+        let power = Rect::new(W - PAD - 84.0, h - 52.0, 40.0, 40.0);
+        if hover == Some(QHit::Power) {
+            c.fill(power, rad, theme.overlay(0.08));
+        }
+        c.glyph('\u{E7E8}', power, 15.0, text);
         let gear = Rect::new(W - PAD - 40.0, h - 52.0, 40.0, 40.0);
         if hover == Some(QHit::Settings) {
             c.fill(gear, rad, theme.overlay(0.08));

@@ -1298,6 +1298,7 @@ impl App {
                 None
             }
             FHit::Tray(i) => Some(Action::Tray(self.tray_items.get(i)?.clone(), TrayMouse::Left)),
+            FHit::Launch(launcher::LHit::Power) | FHit::Q(QHit::Power) => self.power_menu(),
             FHit::Q(q) => self.on_quick(q),
             FHit::Launch(h) => {
                 let target = self.launcher.target(h)?;
@@ -1305,6 +1306,18 @@ impl App {
             }
             FHit::Set(h) => self.on_setting(h),
         }
+    }
+
+    /// Lock / sleep / sign out / restart / shut down, from the power buttons.
+    fn power_menu(&mut self) -> Option<Action> {
+        let items = [(CMD_LOCK, "Lock"), (CMD_SLEEP, "Sleep"), (CMD_SIGN_OUT, "Sign out"), (0, ""), (CMD_RESTART, "Restart"), (CMD_SHUT_DOWN, "Shut down")];
+        Some(Action::Menu(MenuRequest {
+            owner: self.flyout.as_ref()?.hwnd,
+            items: items.iter().map(|(id, label)| (*id, label.to_string(), false)).collect(),
+            ctx: MenuCtx::Power,
+            exclude: RECT::default(),
+            above: true,
+        }))
     }
 
     /// Open whatever a launcher result points at.
@@ -1535,6 +1548,7 @@ impl App {
                 self.close_flyout();
                 Some(Action::Open("ms-settings:".into(), None))
             }
+            QHit::Power => self.power_menu(),
             QHit::Back => {
                 self.quick.page = None;
                 self.quick.expanded = None;
@@ -2323,7 +2337,14 @@ impl App {
                             let _ = ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0));
                         }
                         CMD_SLEEP => {
-                            let _ = SetSuspendState(0, 0, 0);
+                            // SetSuspendState needs the shutdown privilege switched on in our
+                            // token; it's present but off by default, and without it the call
+                            // silently does nothing.
+                            enable_shutdown_privilege();
+                            if SetSuspendState(0, 0, 0) == 0 {
+                                let err = windows::core::Error::from_thread();
+                                crate::util::debug_log(|| format!("SetSuspendState failed: {err}"));
+                            }
                         }
                         CMD_RESTART => return Some(Action::Open("shutdown.exe".into(), Some("/r /t 0".into()))),
                         _ => return Some(Action::Open("shutdown.exe".into(), Some("/s /t 0".into()))),
@@ -2333,6 +2354,31 @@ impl App {
             }
             _ => None,
         }
+    }
+}
+
+/// Switch on SeShutdownPrivilege for this process (needed for sleep).
+fn enable_shutdown_privilege() {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token).is_err() {
+            return;
+        }
+        let mut luid = LUID::default();
+        if LookupPrivilegeValueW(None, SE_SHUTDOWN_NAME, &mut luid).is_ok() {
+            let tp = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
+            };
+            let _ = AdjustTokenPrivileges(token, false, Some(&tp), 0, None, None);
+        }
+        let _ = CloseHandle(token);
     }
 }
 

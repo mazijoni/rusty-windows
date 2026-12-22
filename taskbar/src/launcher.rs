@@ -107,6 +107,8 @@ pub struct WindowInfo {
 pub enum LHit {
     Fav(usize),
     Row(usize),
+    /// The power button in the footer (lock, sleep, restart, shut down).
+    Power,
 }
 
 pub enum KeyResult {
@@ -333,6 +335,8 @@ pub struct Launcher {
     usage: Usage,
     clips: Vec<String>,
     files: FileIndex,
+    /// Height of the last draw (the footer sits at the bottom).
+    drawn_h: f32,
 }
 
 impl Launcher {
@@ -353,6 +357,7 @@ impl Launcher {
             usage: Usage::load(),
             clips: Vec::new(),
             files: Arc::new(Mutex::new(None)),
+            drawn_h: 0.0,
         }
     }
 
@@ -632,6 +637,7 @@ impl Launcher {
         match hit {
             LHit::Fav(i) => Some(Target::App(self.apps.get(*self.favorites.get(i)?)?.id.clone())),
             LHit::Row(i) => self.rows.get(i).map(|e| e.target.clone()),
+            LHit::Power => None,
         }
     }
 
@@ -681,6 +687,9 @@ impl Launcher {
         for slot in 0..n {
             let i = slot + self.offset;
             self.items.push((Rect::new(PAD, y + slot as f32 * ROW_H, W - 2.0 * PAD, ROW_H), LHit::Row(i)));
+        }
+        if self.drawn_h > 0.0 {
+            self.items.push((power_rect(self.drawn_h), LHit::Power));
         }
     }
 
@@ -780,6 +789,7 @@ impl Launcher {
     // ---- drawing ----
 
     pub fn draw(&mut self, c: &mut Canvas, theme: &Theme, h: f32, hover: Option<LHit>) {
+        self.drawn_h = h;
         self.layout();
         let text = theme.text();
         let dim = theme.dim_text();
@@ -890,6 +900,7 @@ impl Launcher {
                     }
                     c.text(e.kind, Rect::new(rect.x + rect.w - 130.0, rect.y, 116.0, rect.h), Font::Text, 11.5, dim, Align::Right);
                 }
+                LHit::Power => {}
             }
         }
 
@@ -914,10 +925,20 @@ impl Launcher {
         } else {
             "\u{2191}\u{2193} select   \u{00B7}   \u{21B5} open   \u{00B7}   Ctrl+\u{21B5} as administrator   \u{00B7}   Esc clear"
         };
-        let footer = Rect::new(16.0, h - FOOTER_H, W - 32.0, FOOTER_H);
+        let power = power_rect(h);
+        let footer = Rect::new(16.0, h - FOOTER_H, power.x - 16.0 - 12.0, FOOTER_H);
         c.text(hint, footer, Font::Text, 11.0, dim, Align::Left);
         c.text(">  =  @  ,  ;  /  #  ?", footer, Font::Semibold, 11.0, dim, Align::Right);
+        if hover == Some(LHit::Power) {
+            c.fill(power, r, theme.overlay(0.09));
+        }
+        c.glyph('\u{E7E8}', power, 13.0, text);
     }
+}
+
+/// The power button, at the right end of the footer.
+fn power_rect(h: f32) -> Rect {
+    Rect::new(W - 8.0 - 32.0, h - FOOTER_H + 4.0, 32.0, FOOTER_H - 8.0)
 }
 
 /// "~\\Documents\\project" for a file's folder; "Recently opened" for Recent-folder links.

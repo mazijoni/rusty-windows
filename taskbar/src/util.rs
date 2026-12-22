@@ -1,7 +1,6 @@
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::PCWSTR;
 
-/// UTF-8 -> null-terminated UTF-16.
 /// Append a line to %TEMP%\rusty-taskbar.log when RUSTY_DEBUG is set (for bug hunting).
 pub fn debug_log(msg: impl FnOnce() -> String) {
     use std::sync::OnceLock;
@@ -17,6 +16,7 @@ pub fn debug_log(msg: impl FnOnce() -> String) {
     }
 }
 
+/// UTF-8 -> null-terminated UTF-16.
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
